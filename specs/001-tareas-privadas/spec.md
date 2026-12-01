@@ -77,7 +77,7 @@ Como usuario quiero la certeza de que nadie más ve mis tareas.
 
 - Título con espacios solo en los extremos (p. ej. "  Comprar pan  "): se guarda "Comprar pan".
 - Título de exactamente 200 caracteres tras el recorte: se acepta; de 201: se rechaza (AC-5).
-- Título con caracteres multibyte (acentos, emojis): la longitud se cuenta en caracteres visibles para la persona, no en bytes.
+- Título con caracteres multibyte (acentos, emojis): la longitud se cuenta en caracteres Unicode (puntos de código), no en bytes; un emoji compuesto (p. ej. una familia o una bandera) puede contar como varios caracteres.
 - Título que contiene código o marcado (p. ej. `<script>`): se guarda y se muestra como texto literal, nunca se interpreta.
 - Usuario con exactamente 499 tareas: puede crear una más; con 500 no (AC-11). Borrar una tarea libera hueco.
 - Dos creaciones simultáneas con 499 tareas: solo una debe tener éxito; el límite nunca se supera.
@@ -163,7 +163,7 @@ Como usuario quiero la certeza de que nadie más ve mis tareas.
 - **Exportación de datos**: fuera de alcance en esta versión.
 - **Edición del título** de una tarea existente: fuera de alcance (no lo piden las historias).
 - **Contraseña**: solo se exige la longitud mínima de 12 caracteres; no hay reglas de composición (mayúsculas, símbolos), en línea con las recomendaciones actuales.
-- **Cuenta no confirmada**: si alguien vuelve a registrarse con un email aún no confirmado, se reenvía el email de confirmación con la misma respuesta genérica. El enlace de confirmación caduca en un plazo razonable (24 h por defecto).
+- **Cuenta no confirmada**: si alguien vuelve a registrarse con un email aún no confirmado, se reenvía el email de confirmación con la misma respuesta genérica. El enlace de confirmación es de un solo uso y caduca en 1 hora, igual que el de recuperación de contraseña.
 - **Login con cuenta no confirmada y contraseña correcta**: se puede indicar que falta confirmar el email, porque solo lo ve quien ya conoce la contraseña; con contraseña incorrecta se aplica AC-2.
 - **Cerrar sesión (AC-4)**: afecta solo al dispositivo actual; las sesiones en otros dispositivos siguen activas.
 - **Usuarios**: una sola clase de usuario; no hay roles de administrador en la aplicación.
