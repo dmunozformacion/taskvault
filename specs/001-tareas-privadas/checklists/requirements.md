@@ -34,4 +34,3 @@
 - Validación superada en la primera iteración.
 - HTTPS, UE y WCAG 2.1 AA aparecen porque son requisitos no funcionales explícitos del usuario, no decisiones de implementación.
 - FR-010 y FR-016 exigen comprobación "en servidor": es un requisito de seguridad (AC-9), no una elección tecnológica.
-- Supuestos con impacto a revisar en `/speckit-clarify`: recuperación de contraseña y borrado de cuenta (RGPD), ambos asumidos fuera de alcance.

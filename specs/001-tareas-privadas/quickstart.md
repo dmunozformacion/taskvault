@@ -4,8 +4,10 @@
 
 - Node.js LTS, pnpm, Docker (para el stack local de Supabase) y Supabase CLI.
 - Copiar `.env.example` a `.env.local` y rellenar con los valores que imprime `supabase start`:
-  `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (sin prefijo `NEXT_PUBLIC_`: solo servidor) y
-  `NEXT_PUBLIC_SITE_URL=http://localhost:3000`.
+  `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (sin prefijo `NEXT_PUBLIC_`: solo servidor),
+  `NEXT_PUBLIC_SITE_URL=http://localhost:3000` y `NEXT_PUBLIC_TURNSTILE_SITE_KEY` con la site key
+  de prueba de Cloudflare. La clave secreta de prueba de Turnstile la lee `supabase/config.toml`
+  de la variable `SUPABASE_AUTH_CAPTCHA_SECRET` (research R7).
 
 ## Puesta en marcha
 
@@ -19,20 +21,24 @@ pnpm build && pnpm start
 ## Pruebas automáticas
 
 ```bash
-supabase test db        # pgTAP: contrato de contracts/database.md (AC-4, AC-5, AC-9, AC-10, AC-11, FR-008, FR-028)
+supabase test db        # pgTAP: contrato de contracts/database.md (AC-4, AC-5, AC-9, AC-10, AC-11, FR-028)
 pnpm test               # Vitest: esquemas Zod (AC-5, contraseña ≥ 12)
 pnpm test:e2e           # Playwright + axe: flujos AC-1 a AC-11 y WCAG (SC-006)
 ```
 
-Resultado esperado: todo en verde; cada test muestra su `AC-x` en el nombre.
+Resultado esperado: todo en verde; cada test muestra su `AC-x` en el nombre. Las mediciones de
+tiempo (SC-004, SC-005) solo aparecen como avisos en el informe de Playwright.
 
 ## Validación manual (por criterio)
 
 | # | Pasos | Resultado esperado |
 |---|-------|--------------------|
 | AC-1 | Registrarse con contraseña de 11 caracteres; después con 12 | Rechazo por longitud; luego mensaje genérico y email en Mailpit. Login antes de confirmar falla; tras abrir el enlace, entra |
+| AC-1 / AC-2 | Abrir un enlace de confirmación ya usado y pedir «Reenviar enlace» con un email pendiente, uno confirmado y uno inexistente | Mismo mensaje en los tres casos; solo el pendiente recibe un enlace nuevo |
+| AC-4 | Revocar la sesión en el servidor y abrir `/tareas` | Redirige a `/login` con «Tu sesión ha caducado. Vuelve a iniciar sesión.» |
 | AC-2 | Login con email inexistente y con contraseña errónea; registrarse dos veces con el mismo email | Mismo mensaje y tiempo de respuesta similar (~1 s) en cada pareja |
-| FR-008 | Fallar el login 5 veces; intentar la 6.ª con la contraseña correcta | "Demasiados intentos…"; tras 15 min, entra. Igual con un email inexistente |
+| FR-008 | Llamar a `POST /auth/v1/token?grant_type=password` con la clave publishable y credenciales correctas, sin `captcha_token`; repetir con un email inexistente | Rechazada en ambos casos con la misma respuesta |
+| SC-004 / SC-005 | **En el preview** (conectado a `taskvault-staging`): abrir la lista con 500 tareas; crear una tarea | Lista completa en < 2 s; la tarea nueva aparece en < 1 s. Esta es la verificación que cuenta |
 | AC-3 | Sin sesión, abrir `/tareas` | Redirige a `/login` |
 | AC-4 | Copiar la cookie de sesión, cerrar sesión y reutilizar la cookie | `/tareas` redirige a `/login`; ningún dato |
 | AC-5 | Crear "  Comprar pan  ", "", "   " y 201 caracteres | Se guarda "Comprar pan"; las otras se rechazan con mensaje claro |

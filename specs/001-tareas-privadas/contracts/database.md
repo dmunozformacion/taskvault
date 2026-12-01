@@ -14,8 +14,6 @@ cada fila de esta tabla.
 | `authenticated` (A) con sesión revocada | `public.tasks` | cualquiera | 0 filas | AC-4 |
 | `authenticated` (A) | insert con título vacío, solo espacios, con espacio en un extremo o de 201 caracteres | insert | violación de CHECK | AC-5 |
 | `authenticated` (A) con 500 tareas | insert (también 2 a la vez con 499) | insert | error de límite; nunca más de 500 filas | AC-11 |
-| `anon`, `authenticated` | `public.login_is_throttled(email)` | execute | `true` con ≥ 5 fallos en 15 min, igual exista o no el email | FR-008 |
-| `anon`, `authenticated` | `public.login_register_failure(email)` | execute | registra un fallo; no devuelve nada | FR-008 |
 | `authenticated` (A) con `amr` password < 5 min | `public.delete_own_account()` | execute | borra A, sus tareas y sesiones | FR-028, FR-029 |
 | `authenticated` (A) sin `amr` reciente | `public.delete_own_account()` | execute | error, no borra nada | FR-028 |
 | `anon` | `public.delete_own_account()` | execute | error de permisos | AC-10 |
@@ -27,3 +25,11 @@ cada fila de esta tabla.
 - Contraseña no reciente al borrar cuenta: `errcode = '42501'`, `message = 'reauth_required'`.
 
 La app traduce estos códigos a mensajes en español y nunca muestra el texto original (FR-020).
+
+## Supabase Auth con la clave publishable (FR-008)
+
+| Llamada directa | Sin `captcha_token` válido | AC / FR |
+|-----------------|----------------------------|---------|
+| `POST /auth/v1/token?grant_type=password` | rechazada aunque las credenciales sean correctas; misma respuesta exista o no el email | FR-008, AC-2 |
+| `POST /auth/v1/signup` | rechazada; misma respuesta exista o no el email | FR-008, AC-2 |
+| `POST /auth/v1/recover` | rechazada; misma respuesta exista o no el email | FR-008, FR-025 |

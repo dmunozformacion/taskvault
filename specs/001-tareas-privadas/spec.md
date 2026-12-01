@@ -15,8 +15,9 @@
 - Q: ¿Debe esta versión incluir la recuperación de contraseña («he olvidado mi contraseña») mediante un enlace enviado por email? → A: Sí: respuesta idéntica exista o no el email, enlace de un solo uso que caduca en 1 h, y al cambiar la contraseña se cierran todas las sesiones.
 - Q: ¿Debe el usuario poder borrar su propia cuenta y todas sus tareas desde la aplicación? → A: Sí, desde la app, con confirmación y contraseña; borrado inmediato y definitivo de cuenta y tareas, cerrando todas las sesiones.
 - Q: ¿Cuánto tiempo debe mantenerse abierta una sesión antes de pedir de nuevo la contraseña? → A: Caduca tras 7 días sin actividad y, como máximo, a los 30 días aunque haya actividad.
-- Q: ¿Qué debe ocurrir cuando alguien falla el login muchas veces seguidas con el mismo email? → A: Tras 5 fallos en 15 min para un mismo email, se rechazan los intentos durante 15 min con un mensaje genérico de «demasiados intentos», exista o no el email.
+- Q: ¿Qué debe ocurrir cuando alguien falla el login muchas veces seguidas con el mismo email? → A: Tras 5 fallos en 15 min para un mismo email, se rechazan los intentos durante 15 min con un mensaje genérico de «demasiados intentos», exista o no el email. *(Sustituida por la respuesta sobre CAPTCHA de más abajo.)*
 - Q: En el grupo de tareas completadas, ¿«las más recientes primero» se refiere a las creadas más recientemente o a las completadas más recientemente? → A: Pendientes por fecha de creación; completadas por fecha de completado, la más reciente primero.
+- Q: ¿Se mantiene el límite de intentos de login por email (FR-008)? → A: No. Se sustituye por un CAPTCHA verificado por el proveedor de autenticación en registro e inicio de sesión. Motivo: un contador en la aplicación se puede saltar llamando directamente al endpoint de login del proveedor con la clave publishable, y el bloqueo por email permite a un tercero bloquear cuentas ajenas.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -82,14 +83,15 @@ Como usuario quiero la certeza de que nadie más ve mis tareas.
 - Usuario con exactamente 499 tareas: puede crear una más; con 500 no (AC-11). Borrar una tarea libera hueco.
 - Dos creaciones simultáneas con 499 tareas: solo una debe tener éxito; el límite nunca se supera.
 - Intento de login con cuenta registrada pero no confirmada: no se permite el acceso (AC-1).
-- Enlace de confirmación caducado o ya usado: se informa de que no es válido y se ofrece volver a solicitarlo.
+- Enlace de confirmación caducado o ya usado: se informa de que no es válido y se ofrece un formulario «Reenviar enlace» que responde con el mismo mensaje genérico exista o no la cuenta (mismo principio que AC-2).
 - Borrado de cuenta con contraseña incorrecta: no se borra nada y se informa del error; tras el borrado, intentar iniciar sesión con esas credenciales da "Email o contraseña incorrectos".
 - Enlace de recuperación de contraseña caducado (más de 1 h) o ya usado: se rechaza, se informa de que no es válido y se ofrece solicitar otro.
 - Doble clic en "crear" o en "borrar": no se crean tareas duplicadas ni se produce un error visible.
-- Sesión caducada mientras se usa la página de tareas: la siguiente acción redirige al login sin perder la indicación de lo ocurrido.
+- Sesión caducada o revocada mientras se usa la aplicación: la siguiente página o acción redirige al login con el aviso «Tu sesión ha caducado. Vuelve a iniciar sesión.»
 - Usuario con sesión que visita login o registro: se le lleva a su lista de tareas.
 - Lista vacía: se muestra un estado vacío que invita a crear la primera tarea.
-- Sexto intento de login en 15 minutos tras 5 fallos con el mismo email: se rechaza con «Demasiados intentos. Inténtalo más tarde» aunque la contraseña sea correcta; pasados 15 minutos se vuelve a permitir (FR-008).
+- Registro, login o recuperación sin CAPTCHA válido, ya sea desde el formulario o llamando directamente al proveedor de autenticación: se rechaza, aunque las credenciales sean correctas, con el mismo mensaje exista o no el email (FR-008).
+- Intentos repetidos de registro, login o recuperación: los intentos repetidos están limitados por el proveedor de autenticación y el CAPTCHA; los mensajes son idénticos exista o no el email.
 
 ## Requirements *(mandatory)*
 
@@ -104,8 +106,8 @@ Como usuario quiero la certeza de que nadie más ve mis tareas.
 - **FR-005** (AC-2): Las respuestas de login y registro NO DEBEN permitir deducir si un email existe por diferencias de contenido ni de tiempo de respuesta apreciables.
 - **FR-006** (AC-3): El sistema DEBE redirigir al login a cualquier visitante sin sesión que acceda a la página de tareas.
 - **FR-007** (AC-4): El sistema DEBE permitir cerrar sesión, invalidando la sesión del dispositivo actual de modo que no pueda reutilizarse.
-- **FR-008**: Tras 5 intentos de login fallidos en 15 minutos para un mismo email, el sistema DEBE rechazar cualquier intento con ese email durante los 15 minutos siguientes (incluso con la contraseña correcta), mostrando un mensaje genérico de «Demasiados intentos. Inténtalo más tarde». El comportamiento DEBE ser idéntico exista o no el email, y la cuenta NO DEBE quedar bloqueada de forma indefinida.
-- **FR-025**: El sistema DEBE permitir solicitar la recuperación de contraseña indicando un email; la respuesta visible DEBE ser idéntica exista o no el email (mismo principio que AC-2).
+- **FR-008**: El registro y el inicio de sesión DEBEN exigir un CAPTCHA verificado por el proveedor de autenticación; comportamiento y mensajes idénticos exista o no el email.
+- **FR-025**: El sistema DEBE permitir solicitar la recuperación de contraseña indicando un email; la respuesta visible DEBE ser idéntica exista o no el email (mismo principio que AC-2). La solicitud también exige el CAPTCHA de FR-008, porque el proveedor lo aplica a la recuperación.
 - **FR-026**: El enlace de recuperación DEBE ser de un solo uso y caducar 1 hora después de enviarse; la nueva contraseña DEBE cumplir el mínimo de 12 caracteres.
 - **FR-027**: Al cambiar la contraseña mediante recuperación, el sistema DEBE invalidar todas las sesiones abiertas del usuario en cualquier dispositivo.
 - **FR-028**: El usuario DEBE poder borrar su cuenta desde la aplicación tras confirmar la acción e introducir su contraseña actual.
@@ -161,6 +163,7 @@ Como usuario quiero la certeza de que nadie más ve mis tareas.
 ## Assumptions
 
 - **Exportación de datos**: fuera de alcance en esta versión.
+- **CAPTCHA**: los formularios de registro, login, recuperación, reenvío del enlace de confirmación y borrado de cuenta requieren JavaScript para el CAPTCHA. El proveedor del CAPTCHA procesa señales del navegador y la IP del visitante para verificarlo; los datos de usuarios y tareas siguen almacenados en la UE (FR-024).
 - **Edición del título** de una tarea existente: fuera de alcance (no lo piden las historias).
 - **Contraseña**: solo se exige la longitud mínima de 12 caracteres; no hay reglas de composición (mayúsculas, símbolos), en línea con las recomendaciones actuales.
 - **Cuenta no confirmada**: si alguien vuelve a registrarse con un email aún no confirmado, se reenvía el email de confirmación con la misma respuesta genérica. El enlace de confirmación es de un solo uso y caduca en 1 hora, igual que el de recuperación de contraseña.

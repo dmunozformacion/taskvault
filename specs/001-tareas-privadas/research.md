@@ -46,6 +46,11 @@ dan por fijadas; aquí se documentan los huecos que dejaban frente a la spec y c
   del JWT siga viva: función `private.session_is_active()` (`security definer`,
   `search_path = ''`) que comprueba `auth.sessions.id = (auth.jwt() ->> 'session_id')::uuid`.
   Se usa como `(select private.session_is_active())` en cada política.
+  En la app, las páginas `/tareas` y `/cuenta` y todas las Server Actions de tareas y cuenta
+  llaman a `requireUser()`, que usa `supabase.auth.getUser()`: consulta al servidor de Auth, que
+  rechaza un JWT cuya sesión ya no existe, y redirige a `/login`. El proxy sigue usando
+  `getClaims()` solo para refrescar la sesión y hacer redirecciones rápidas. `signOut` sigue
+  siendo `scope: 'local'`: solo se revoca la sesión de este dispositivo (AC-4).
 - **Razón**: los JWT de Supabase son autocontenidos; tras cerrar sesión, un access token robado
   seguiría siendo válido hasta su expiración (1 h). Con la comprobación, cerrar sesión, recuperar
   contraseña o borrar la cuenta cortan el acceso a datos al instante.
@@ -60,34 +65,46 @@ dan por fijadas; aquí se documentan los huecos que dejaban frente a la spec y c
 - **Dependencia**: estas opciones requieren el plan **Pro** de Supabase.
 - **Alternativas**: tabla propia de actividad (rechazado: duplica lo que da la plataforma).
 
-## R7. Límite de intentos de login por email (FR-008)
+## R7. CAPTCHA en registro, login y recuperación (FR-008)
 
-- **Decisión**: tabla `private.login_failures (email_hash bytea, failed_at timestamptz)` con
-  SHA-256 del email normalizado (`lower(trim())`). Dos funciones `security definer` en `public`
-  con `search_path = ''`, ejecutables por `anon` y `authenticated`:
-  `login_is_throttled(p_email text) → boolean` (≥ 5 fallos en los últimos 15 min) y
-  `login_register_failure(p_email text)` (inserta y purga filas de más de 15 min).
-  La Server Action de login consulta primero, y registra el fallo solo cuando Supabase responde
-  "credenciales inválidas".
-- **Razón**: Supabase Auth limita por IP, no por email; y su *Password Verification Hook* solo
-  se dispara para emails existentes (revelaría su existencia) y requiere plan Teams. La tabla
-  guarda hash, no el email, y se vacía sola.
-- **Riesgos residuales**: (a) llamar a `login_register_failure` directamente permite bloquear un
-  email 15 min, lo mismo que fallar 5 veces en el formulario (aceptado en la clarificación 4);
-  (b) quien obtenga la clave publishable puede llamar a Supabase Auth sin pasar por la app y
-  saltarse este límite, quedando solo los límites por IP de Supabase. Se mitiga no exponiendo
-  la clave al navegador (variables sin prefijo `NEXT_PUBLIC_`).
-- **Alternativas**: Upstash/Redis (rechazado: dependencia y datos fuera de la base);
-  Password Verification Hook (rechazado: enumeración y plan Teams).
+- **Decisión**: CAPTCHA de Cloudflare Turnstile verificado por Supabase Auth (*Auth > Bot and
+  Abuse Protection*; en local, `[auth.captcha]` de `supabase/config.toml` con
+  `provider = "turnstile"`). El navegador muestra el widget, que deja el token en el campo oculto
+  `cf-turnstile-response`; la Server Action lo valida con Zod (texto no vacío) y lo pasa como
+  `options.captchaToken` a `signUp`, `signInWithPassword` y `resetPasswordForEmail`. Supabase
+  verifica el token con la clave secreta de Turnstile, que solo vive en Supabase. La *site key*
+  es pública por diseño y va en `NEXT_PUBLIC_TURNSTILE_SITE_KEY`. Cada token sirve una vez: el
+  widget se reinicia tras cada envío.
+- **Razón**: el contador por email en la app se podía saltar llamando directamente a
+  `/auth/v1/token` con la clave publishable, y permitía bloquear cuentas ajenas. Con el CAPTCHA
+  verificado en el proveedor, una llamada directa sin token válido también se rechaza. Supabase
+  comprueba el CAPTCHA antes de buscar al usuario, así que la respuesta no depende de que el
+  email exista (AC-2).
+- **Mensajes**: CAPTCHA ausente o inválido → «No hemos podido verificar que eres una persona.
+  Inténtalo de nuevo.»; límite por IP de Supabase (HTTP 429) → «Demasiados intentos. Inténtalo
+  más tarde.». Ambos son idénticos exista o no el email.
+- **Pruebas**: en local, CI y preview (staging) se usan las claves de prueba de Cloudflare (site key
+  `1x00000000000000000000AA` y secreta `1x0000000000000000000000000000000AA`, que aceptan el
+  token ficticio `XXXX.DUMMY.TOKEN.XXXX`). Así se prueba tanto el envío con token como el
+  rechazo sin token.
+- **Riesgos residuales**: (a) el CAPTCHA frena la automatización masiva, pero no impide un
+  ataque lento de una persona o de un servicio que resuelva CAPTCHAs; quedan los límites por IP
+  de Supabase (R8) y la contraseña mínima de 12 caracteres; (b) Cloudflare procesa la IP y
+  señales del navegador del visitante (ver R16); (c) los formularios de acceso necesitan
+  JavaScript.
+- **Alternativas**: contador por email en tabla propia (rechazado por los motivos de arriba);
+  Password Verification Hook (rechazado: delata los emails existentes y requiere plan Teams);
+  hCaptcha (Supabase lo admite igual; se elige Turnstile porque no pide resolver retos visuales
+  en la mayoría de los casos, lo que favorece la accesibilidad).
 
 ## R8. Límites por IP de Supabase Auth con llamadas desde servidor
 
 - **Decisión**: como todas las llamadas a Auth salen de las funciones de Vercel, Supabase ve
   pocas IP. Se revisan y ajustan los límites de *Auth > Rate Limits* (inicio de sesión,
-  registro, emails, verificación) para que no bloqueen a todos los usuarios a la vez; el límite
-  por email de R7 es la barrera principal.
+  registro, emails, verificación) para que no bloqueen a todos los usuarios a la vez; el CAPTCHA
+  de R7 es la barrera principal contra la automatización.
 - **Razón**: evitar que un pico legítimo o un atacante agoten el cupo compartido.
-- **Pendiente de verificación en T0xx**: si Supabase admite reenviar la IP del cliente desde el
+- **Pendiente de verificación en T033**: si Supabase admite reenviar la IP del cliente desde el
   servidor con la clave publishable; si lo admite, se usará.
 
 ## R9. No enumeración por tiempo de respuesta (FR-005)
@@ -98,18 +115,43 @@ dan por fijadas; aquí se documentan los huecos que dejaban frente a la spec y c
   nuevos; el suelo iguala esas diferencias.
 - **Alternativas**: tiempos aleatorios (rechazado: se promedian con suficientes muestras).
 
-## R10. Confirmación de email y recuperación: callback
+## R10. Confirmación de email, recuperación, callback y entornos
 
 - **Decisión**: plantillas de email con enlace a
-  `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=<email|recovery>`. Un único
-  Route Handler `app/auth/confirm/route.ts` llama a `verifyOtp` y redirige a una ruta fija
-  (`/tareas` o `/restablecer`), nunca a un parámetro de la URL. Site URL y lista de redirecciones
-  de Supabase = `NEXT_PUBLIC_SITE_URL`; `emailRedirectTo` se construye desde esa variable.
+  `{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=<email|recovery>`, donde `RedirectTo` es el
+  `emailRedirectTo`/`redirectTo` que envía la app: `<url del sitio>/auth/confirm`. Se usa
+  `{{ .RedirectTo }}` y no `{{ .SiteURL }}` porque en staging hay una URL por rama; Supabase
+  solo acepta `RedirectTo` si está en su lista de redirecciones y, si no, usa la Site URL.
+  Un único Route Handler `app/auth/confirm/route.ts` llama a `verifyOtp` y redirige a una ruta
+  fija (`/tareas` o `/restablecer`), nunca a un parámetro de la URL.
+- **URL del sitio**: la calcula en servidor `siteUrl()` (`src/lib/site-url.ts`), nunca a partir
+  de cabeceras (`Origin`, `Host`, `X-Forwarded-Host`):
+  - producción (`VERCEL_ENV=production`): `NEXT_PUBLIC_SITE_URL`, el dominio exacto;
+  - preview (`VERCEL_ENV=preview`): `https://` + `VERCEL_BRANCH_URL`, variable de sistema de Vercel;
+  - local y CI: `NEXT_PUBLIC_SITE_URL=http://localhost:3000`;
+  - si falta la variable que corresponde, la función lanza un error en lugar de inventar una URL.
+- **Entornos de Supabase**:
+
+  | Entorno | Proyecto | Site URL | Redirect URLs | CAPTCHA |
+  |---------|----------|----------|---------------|---------|
+  | Local y CI | `supabase start` | `http://localhost:3000` | `http://localhost:3000/**` | claves de prueba de Cloudflare |
+  | Preview | `taskvault-staging`, `eu-central-1`, plan gratuito, sin Branching | URL de la rama `main` en preview (solo de respaldo) | `https://taskvault-*-dmunozformacion.vercel.app/**` | claves de prueba de Cloudflare |
+  | Producción | proyecto de producción, `eu-central-1`, plan Pro | dominio de producción | solo el dominio de producción exacto | widget real de Turnstile |
+
+  Staging no contiene datos reales. Por estar en el plan gratuito no admite la caducidad por
+  inactividad ni el time-box de sesión (R6), así que FR-030 solo se verifica en producción;
+  además, Supabase pausa los proyectos gratuitos tras una semana sin actividad.
 - **Caducidad**: *Email OTP expiration* = 3600 s. Es un ajuste global, por eso la confirmación
   también caduca en 1 h (spec actualizada). Los tokens son de un solo uso por diseño de Supabase.
+- **Reenvío del enlace de confirmación**: `supabase.auth.resend({ type: 'signup', email,
+  options: { emailRedirectTo, captchaToken } })` desde la Server Action `resendConfirmation`,
+  con suelo de 1 s y un único mensaje genérico exista o no la cuenta (AC-2).
 - **Razón**: es el callback de auth que la Constitución IV permite justificando; el flujo
-  `token_hash` funciona aunque el enlace se abra en otro navegador.
-- **Alternativas**: flujo PKCE con `code` (rechazado: falla si se abre en otro dispositivo).
+  `token_hash` funciona aunque el enlace se abra en otro navegador. Separar staging evita que
+  la validación del preview toque datos o enlaces de producción.
+- **Alternativas**: flujo PKCE con `code` (rechazado: falla si se abre en otro dispositivo);
+  Supabase Branching (rechazado: requiere plan de pago en staging); usar producción para el
+  preview (rechazado: datos reales y enlaces al dominio de producción).
 
 ## R11. Borrado de cuenta (FR-028, FR-029)
 
@@ -117,8 +159,10 @@ dan por fijadas; aquí se documentan los huecos que dejaban frente a la spec y c
   solo `authenticated`) que borra `auth.users where id = auth.uid()`; la FK con `on delete
   cascade` borra las tareas y Supabase borra sesiones e identidades. La función exige que el
   JWT contenga en `amr` un método `password` con `timestamp` de hace menos de 5 minutos.
-  La Server Action verifica la contraseña con `signInWithPassword` en un cliente sin cookies,
-  llama a la función con esa sesión recién creada y después borra las cookies.
+  La Server Action verifica la contraseña con `signInWithPassword` en un cliente sin cookies
+  (con el `captchaToken` del widget de Turnstile del formulario, porque Supabase lo exige en
+  todo inicio de sesión), llama a la función con esa sesión recién creada y después borra las
+  cookies.
 - **Razón**: sin clave secret no se puede usar la API admin; la comprobación de `amr` hace que
   la base de datos, no solo la app, exija contraseña reciente (Constitución II).
 - **A verificar con pgTAP**: que el rol propietario puede borrar en `auth.users` y que la
@@ -128,7 +172,8 @@ dan por fijadas; aquí se documentan los huecos que dejaban frente a la spec y c
 
 ## R12. Recuperación de contraseña (FR-025 a FR-027)
 
-- **Decisión**: `resetPasswordForEmail` (respuesta idéntica + suelo de tiempo de R9). Tras el
+- **Decisión**: `resetPasswordForEmail` con `captchaToken` (R7), respuesta idéntica y suelo de
+  tiempo de R9. Tras el
   enlace, `/restablecer` pide la nueva contraseña (Zod: mínimo 12), llama a `updateUser` y luego
   a `signOut({ scope: 'global' })`; redirige al login.
 - **Razón**: `scope: 'global'` revoca todas las sesiones, y R5 corta su acceso a datos al momento.
@@ -136,8 +181,10 @@ dan por fijadas; aquí se documentan los huecos que dejaban frente a la spec y c
 ## R13. Content-Security-Policy
 
 - **Decisión**: la CSP se genera en `proxy.ts` con un *nonce* por petición
-  (`script-src 'self' 'nonce-…' 'strict-dynamic'`, `connect-src 'self'`, `frame-ancestors
-  'none'`, `form-action 'self'`, `base-uri 'none'`, `object-src 'none'`). HSTS,
+  (`script-src 'self' 'nonce-…' 'strict-dynamic'`, `frame-src https://challenges.cloudflare.com`,
+  `connect-src 'self'`, `frame-ancestors 'none'`, `form-action 'self'`, `base-uri 'none'`,
+  `object-src 'none'`). El script de Turnstile se carga con el nonce y, por `'strict-dynamic'`,
+  puede cargar lo que necesita; su iframe es el único origen externo permitido. HSTS,
   `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy` y `X-Frame-Options: DENY`
   se fijan en `next.config.ts`.
 - **Razón**: Next.js inyecta scripts en línea; una CSP estática sin `'unsafe-inline'` en
@@ -149,7 +196,8 @@ dan por fijadas; aquí se documentan los huecos que dejaban frente a la spec y c
 ## R14. Estilos y accesibilidad
 
 - **Decisión**: CSS Modules nativos de Next.js y fuente del sistema; formularios HTML con
-  Server Actions que funcionan sin JavaScript; errores asociados con `aria-describedby` y
+  Server Actions que funcionan sin JavaScript, salvo los de registro, login, recuperación y
+  borrado de cuenta, que necesitan JavaScript para el CAPTCHA (R7); errores asociados con `aria-describedby` y
   anunciados con `role="alert"`. Confirmación de borrado (AC-8) con un `<dialog>` nativo y, sin
   JavaScript, un segundo paso servidor (`?confirmar=<id>`).
 - **Razón**: cero dependencias de UI; HTML nativo da la mejor base para WCAG 2.1 AA.
@@ -167,7 +215,8 @@ dan por fijadas; aquí se documentan los huecos que dejaban frente a la spec y c
 
 - **Decisión**: proyecto Supabase en `eu-central-1` (Frankfurt); `vercel.json` con
   `"regions": ["fra1"]`.
-- **Riesgo residual**: Vercel (empresa de EE. UU.) procesa en tránsito peticiones y registros;
+- **Riesgo residual**: Vercel y Cloudflare (Turnstile), empresas de EE. UU., procesan en
+  tránsito peticiones, registros y señales del navegador;
   los datos se *almacenan* en la UE, como pide la spec, pero el proveedor queda cubierto por su
   DPA y cláusulas contractuales tipo. Se documenta en el registro de tratamientos.
 
@@ -178,13 +227,22 @@ dan por fijadas; aquí se documentan los huecos que dejaban frente a la spec y c
   `auth.sessions`); sin librerías auxiliares. Vitest para esquemas Zod y utilidades. Playwright
   contra `supabase start` + `next build && next start`, leyendo los emails en Mailpit.
   `@axe-core/playwright` para SC-006. Cada `describe`/`it`/test pgTAP incluye su `AC-x`.
+  Los usuarios confirmados y las tareas de prueba se crean con helpers en
+  `tests/support/fixtures.ts`: registro con la clave publishable y el token ficticio de
+  Turnstile, confirmación con el enlace leído de la API de Mailpit, y tareas insertadas con el
+  JWT del usuario (sujetas a RLS y al límite de 500). No se usa la clave secret ni se escribe a
+  mano en `auth.users`.
+  Las mediciones de tiempo (SC-004, SC-005) en local y CI solo generan avisos en el informe de
+  Playwright; la verificación que cuenta es la de T058 contra el despliegue de preview.
 - **Razón**: Constitución I y III.
 
 ## R18. CI/CD
 
 - **Decisión**: GitHub Actions con acciones fijadas por SHA completo. `ci.yml` en cada PR:
   tipos + lint, Vitest, `supabase start` + `supabase test db`, Playwright. `deploy-db.yml`:
-  `supabase db push` con el environment `production` (revisores obligatorios); el token de
-  acceso y la contraseña de la base viven solo en ese environment. Vercel despliega la app por
+  `supabase db push` en dos environments: `staging` (proyecto `taskvault-staging`, sin
+  revisores, en push a `main` y por `workflow_dispatch` desde cualquier rama, para preparar un
+  preview) y `production` (revisores obligatorios); el token de acceso y la contraseña de cada
+  base viven solo en su environment. Vercel despliega la app por
   su integración de Git.
 - **Razón**: Constitución II y III; las credenciales de despliegue nunca llegan al runtime.

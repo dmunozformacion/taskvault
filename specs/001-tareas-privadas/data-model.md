@@ -41,17 +41,11 @@ límite). Con un máximo de 500 filas por usuario no se necesita índice de orde
   (select private.session_is_active())`): `select` (using), `insert` (with check), `update`
   (using + with check), `delete` (using).
 
-## private.login_failures (FR-008)
+## Esquema private
 
-| Columna | Tipo | Reglas |
-|---------|------|--------|
-| `email_hash` | `bytea` | SHA-256 de `lower(trim(email))`; nunca el email en claro |
-| `failed_at` | `timestamptz` | defecto `now()` |
-
-Índice en `(email_hash, failed_at)`. El esquema `private` no está expuesto por la Data API y no
-tiene permisos para `anon`/`authenticated`; solo lo tocan las funciones `security definer`.
-RLS `enable` + `force` sin políticas (denegar por defecto, Constitución II).
-Las filas de más de 15 minutos se purgan al registrar cada fallo.
+Solo contiene la función `private.session_is_active()` (research R5); no tiene tablas. No está
+expuesto por la Data API y `anon`/`authenticated` no tienen permisos sobre él. El CAPTCHA de
+FR-008 lo verifica Supabase Auth y no necesita tablas propias (research R7).
 
 ## Transiciones de estado
 
